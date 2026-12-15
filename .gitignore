@@ -1,0 +1,6 @@
+node_modules/
+.vc6/
+vc6.config.json
+vc6-screenshot-*.png
+*.log
+.DS_Store
