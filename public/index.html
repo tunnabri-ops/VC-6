@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VC-6 — talk, it plans; you approve, it acts</title>
+<style>
+  :root { color-scheme: light dark; --accent: #2563eb; --danger: #dc2626;
+    --warn: #d97706; --ok: #16a34a; }
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    margin: 0 auto; max-width: 760px; padding: 24px 16px 64px; line-height: 1.5; }
+  h1 { font-size: 28px; margin: 0 0 4px; }
+  .sub { opacity: .75; margin: 0 0 20px; }
+  .row { display: flex; gap: 8px; }
+  input[type="text"] { flex: 1; padding: 12px; font-size: 16px;
+    border: 1px solid #8886; border-radius: 10px; background: transparent; color: inherit; }
+  button { padding: 12px 16px; font-size: 15px; border-radius: 10px;
+    border: 1px solid #8886; background: transparent; color: inherit; cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  button.listening { background: var(--danger); border-color: var(--danger); color: #fff; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0 4px; }
+  .chip { padding: 5px 10px; font-size: 13px; border-radius: 999px; }
+  .card { border: 1px solid #8886; border-radius: 12px; padding: 16px; margin-top: 18px; }
+  .step { display: flex; gap: 10px; align-items: baseline; padding: 6px 0; }
+  .badge { font-size: 11px; font-weight: 700; text-transform: uppercase;
+    padding: 2px 7px; border-radius: 999px; color: #fff; white-space: nowrap; }
+  .low { background: var(--ok); } .medium { background: var(--warn); }
+  .high, .blocked { background: var(--danger); }
+  .muted { opacity: .7; font-size: 14px; }
+  #status { margin-top: 12px; white-space: pre-wrap; }
+  label.confirm { display: flex; gap: 8px; align-items: center; margin: 12px 0; }
+  h2 { font-size: 18px; margin: 28px 0 8px; }
+  ul { padding-left: 18px; margin: 6px 0; }
+</style>
+</head>
+<body>
+<h1>VC-6</h1>
+<p class="sub">Talk, it plans — you approve, it acts. Nothing runs until you
+see the plan. Shell commands are refused by design.</p>
+
+<div class="row">
+  <input id="input" type="text" autocomplete="off"
+    placeholder="search youtube for lofi beats" aria-label="Command">
+  <button id="mic" type="button">🎙 Voice</button>
+  <button id="planBtn" class="primary" type="button">Plan</button>
+</div>
+<div class="chips" id="chips"></div>
+<p class="muted" id="voiceNote"></p>
+
+<section class="card" id="planCard" hidden>
+  <strong id="planTitle"></strong>
+  <div id="steps"></div>
+  <label class="confirm" id="confirmRow" hidden>
+    <input type="checkbox" id="confirmBox">
+    I checked these steps — run them on this computer.
+  </label>
+  <div class="row">
+    <button id="runBtn" class="primary" type="button">Approve &amp; run</button>
+    <button id="dryBtn" type="button">Dry run</button>
+    <button id="saveBtn" type="button">Save as routine</button>
+  </div>
+  <p id="status" role="status"></p>
+</section>
+
+<h2>Routines</h2>
+<ul id="routines"><li class="muted">None saved yet.</li></ul>
+
+<h2>Recent</h2>
+<ul id="history"><li class="muted">Nothing executed yet.</li></ul>
+
+<script>
+'use strict';
+var input = document.getElementById('input');
+var planCard = document.getElementById('planCard');
+var stepsEl = document.getElementById('steps');
+var statusEl = document.getElementById('status');
+var runBtn = document.getElementById('runBtn');
+var confirmRow = document.getElementById('confirmRow');
+var confirmBox = document.getElementById('confirmBox');
+var currentPlan = null;
+
+var examples = [
+  'search youtube for lofi beats',
+  'open gmail then remind me in 25 minutes to stretch',
+  'copy standup moved to 10am to clipboard',
+  'set volume to 40 then pause music',
+  'ইউটিউবে রবীন্দ্রসংগীত খুঁজো',
+  'take a screenshot',
+];
+var chips = document.getElementById('chips');
+examples.forEach(function (example) {
+  var chip = document.createElement('button');
+  chip.type = 'button';
+  chip.className = 'chip';
+  chip.textContent = example;
+  chip.addEventListener('click', function () { input.value = example; makePlan(); });
+  chips.appendChild(chip);
+});
+
+function api(path, options) {
+  return fetch(path, Object.assign({ headers: { 'content-type': 'application/json' } }, options))
+    .then(function (res) { return res.json().then(function (body) { return { res: res, body: body }; }); });
+}
+
+function makePlan() {
+  if (!input.value.trim()) return;
+  api('/api/plan', { method: 'POST', body: JSON.stringify({ input: input.value }) })
+    .then(function (out) {
+      currentPlan = out.body.plan;
+      renderPlan();
+    })
+    .catch(function (err) { statusEl.textContent = String(err); });
+}
+
+function renderPlan() {
+  planCard.hidden = false;
+  statusEl.textContent = '';
+  document.getElementById('planTitle').textContent =
+    'Plan — overall risk: ' + currentPlan.risk;
+  stepsEl.innerHTML = '';
+  currentPlan.steps.forEach(function (s) {
+    var row = document.createElement('div');
+    row.className = 'step';
+    var badge = document.createElement('span');
+    badge.className = 'badge ' + s.risk;
+    badge.textContent = s.risk;
+    var text = document.createElement('span');
+    text.textContent = s.describe +
+      (s.suggestions && s.suggestions.length ? ' (did you mean: ' + s.suggestions.join(', ') + '?)' : '') +
+      (s.reason ? ' — ' + s.reason : '');
+    row.appendChild(badge);
+    row.appendChild(text);
+    stepsEl.appendChild(row);
+  });
+  confirmRow.hidden = !currentPlan.requiresConfirmation;
+  confirmBox.checked = false;
+  updateRunButton();
+}
+
+function updateRunButton() {
+  runBtn.disabled = !currentPlan || !currentPlan.executable ||
+    (currentPlan.requiresConfirmation && !confirmBox.checked);
+}
+confirmBox.addEventListener('change', updateRunButton);
+
+function execute(dryRun) {
+  api('/api/execute', {
+    method: 'POST',
+    body: JSON.stringify({ plan: currentPlan, confirmed: confirmBox.checked, dryRun: dryRun }),
+  }).then(function (out) {
+    var body = out.body;
+    var lines = (body.results || []).map(function (r) {
+      return r.status + ': ' + r.step.describe + (r.error ? ' — ' + r.error : '');
+    });
+    if (body.error) lines.push(body.error);
+    statusEl.textContent = lines.join('\n') || 'Done.';
+    refreshLists();
+  }).catch(function (err) { statusEl.textContent = String(err); });
+}
+
+document.getElementById('planBtn').addEventListener('click', makePlan);
+input.addEventListener('keydown', function (event) {
+  if (event.key === 'Enter') makePlan();
+});
+runBtn.addEventListener('click', function () { execute(false); });
+document.getElementById('dryBtn').addEventListener('click', function () { execute(true); });
+document.getElementById('saveBtn').addEventListener('click', function () {
+  var name = window.prompt('Routine name (e.g. morning):');
+  if (!name) return;
+  api('/api/routines', { method: 'POST', body: JSON.stringify({ name: name, input: input.value }) })
+    .then(function (out) {
+      statusEl.textContent = out.body.routine
+        ? 'Saved routine "' + out.body.routine.name + '".'
+        : 'Could not save: ' + (out.body.error || 'unknown error');
+      refreshLists();
+    });
+});
+
+function refreshLists() {
+  api('/api/routines').then(function (out) {
+    var list = document.getElementById('routines');
+    list.innerHTML = '';
+    var routines = out.body.routines || [];
+    if (!routines.length) list.innerHTML = '<li class="muted">None saved yet.</li>';
+    routines.forEach(function (r) {
+      var li = document.createElement('li');
+      li.textContent = r.name + ': ' + r.input + ' ';
+      var run = document.createElement('button');
+      run.type = 'button';
+      run.className = 'chip';
+      run.textContent = 'load';
+      run.addEventListener('click', function () { input.value = r.input; makePlan(); });
+      li.appendChild(run);
+      list.appendChild(li);
+    });
+  });
+  api('/api/history').then(function (out) {
+    var list = document.getElementById('history');
+    list.innerHTML = '';
+    var history = out.body.history || [];
+    if (!history.length) list.innerHTML = '<li class="muted">Nothing executed yet.</li>';
+    history.slice(0, 10).forEach(function (entry) {
+      var li = document.createElement('li');
+      li.textContent = (entry.ok ? '✓ ' : '✗ ') + entry.input;
+      list.appendChild(li);
+    });
+  });
+}
+refreshLists();
+
+/* Voice input: the browser's own speech recognition, where available.
+ * The transcript lands in the text box first — it never runs directly. */
+var Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+var micBtn = document.getElementById('mic');
+if (!Recognition) {
+  micBtn.disabled = true;
+  document.getElementById('voiceNote').textContent =
+    'Voice input is not available in this browser — type instead, or open this page in Chrome/Edge.';
+} else {
+  var recognition = new Recognition();
+  recognition.interimResults = true;
+  recognition.lang = navigator.language || 'en-US';
+  var listening = false;
+  micBtn.addEventListener('click', function () {
+    if (listening) { recognition.stop(); return; }
+    recognition.start();
+  });
+  recognition.addEventListener('start', function () {
+    listening = true;
+    micBtn.classList.add('listening');
+    micBtn.textContent = '● Listening…';
+  });
+  recognition.addEventListener('end', function () {
+    listening = false;
+    micBtn.classList.remove('listening');
+    micBtn.textContent = '🎙 Voice';
+    if (input.value.trim()) makePlan();
+  });
+  recognition.addEventListener('result', function (event) {
+    var transcript = '';
+    for (var i = 0; i < event.results.length; i++) {
+      transcript += event.results[i][0].transcript;
+    }
+    input.value = transcript;
+  });
+  recognition.addEventListener('error', function (event) {
+    document.getElementById('voiceNote').textContent =
+      'Voice input error: ' + event.error + ' — you can type instead.';
+  });
+}
+</script>
+</body>
+</html>
